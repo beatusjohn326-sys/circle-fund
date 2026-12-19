@@ -1,0 +1,756 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core Primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedOfficialAdminIdentity() {
+      return isSignedIn() &&
+             'email_verified' in request.auth.token &&
+             request.auth.token.email_verified == true &&
+             'email' in request.auth.token &&
+             request.auth.token.email.lower() == 'deeppulsejohn@gmail.com';
+    }
+
+    function hasTrustedOwnerAdminClaim() {
+      return isSignedIn() && (
+        ('role' in request.auth.token && request.auth.token.role in ['OWNER_ADMIN', 'OWNER', 'ADMIN']) ||
+        ('owner' in request.auth.token && request.auth.token.owner == true &&
+         'admin' in request.auth.token && request.auth.token.admin == true)
+      );
+    }
+
+    function isActiveAdminLinkData(data) {
+      return data.role in ['OWNER_ADMIN', 'ADMIN'] && data.status == 'ACTIVE';
+    }
+
+    function hasActiveAdminLink() {
+      return isSignedIn() &&
+             exists(/databases/$(database)/documents/member_links/$(request.auth.uid)) &&
+             isActiveAdminLinkData(get(/databases/$(database)/documents/member_links/$(request.auth.uid)).data);
+    }
+
+    function isOwnerGroupAdminUid() {
+      return isSignedIn() &&
+             exists(/databases/$(database)/documents/group_meta/circle_fund) &&
+             get(/databases/$(database)/documents/group_meta/circle_fund).data.adminUid == request.auth.uid;
+    }
+
+    function isInitialWorkspaceBootstrapBatch() {
+      return isSignedIn() &&
+             isVerifiedOfficialAdminIdentity() &&
+             !exists(/databases/$(database)/documents/group_meta/circle_fund) &&
+             existsAfter(/databases/$(database)/documents/group_meta/circle_fund) &&
+             getAfter(/databases/$(database)/documents/group_meta/circle_fund).data.adminUid == request.auth.uid;
+    }
+
+    function isAuthorizedAdmin() {
+      return hasTrustedOwnerAdminClaim() ||
+             (isVerifiedOfficialAdminIdentity() && isOwnerGroupAdminUid()) ||
+             hasActiveAdminLink();
+    }
+
+    function isAdmin() {
+      return isAuthorizedAdmin() || isInitialWorkspaceBootstrapBatch();
+    }
+
+    function isBoundedUidList(listVal) {
+      return listVal is list &&
+             listVal.size() <= 25 &&
+             (listVal.size() == 0 || listVal[0] is string);
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    // Validation Helpers
+    function isValidGroupMeta(data) {
+      return data.keys().hasAll(['groupName', 'tagline', 'adminUid', 'activeCycleId', 'groupStatus', 'distributionUrl', 'memberUids', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['groupName', 'tagline', 'adminUid', 'activeCycleId', 'groupStatus', 'distributionUrl', 'memberUids', 'createdAt', 'updatedAt']) &&
+             data.groupName is string && data.groupName.size() >= 2 && data.groupName.size() <= 80 &&
+             data.tagline is string && data.tagline.size() <= 120 &&
+             data.adminUid is string && data.adminUid.size() <= 128 &&
+             data.activeCycleId is string && data.activeCycleId.size() <= 128 &&
+             data.groupStatus in ['ACTIVE', 'PAUSED', 'WAITING_FOR_FUNDS'] &&
+             data.distributionUrl is string && data.distributionUrl.size() <= 400 &&
+             isBoundedUidList(data.memberUids) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidMemberLink(data) {
+      return data.keys().hasAll(['authUid', 'memberId', 'username', 'role', 'status', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['authUid', 'memberId', 'username', 'role', 'status', 'inviteCode', 'createdAt', 'updatedAt']) &&
+             data.authUid is string && data.authUid.size() >= 1 && data.authUid.size() <= 128 &&
+             data.memberId is string && data.memberId.size() >= 1 && data.memberId.size() <= 128 &&
+             data.username is string && data.username.size() >= 2 && data.username.size() <= 30 &&
+              data.role in ['OWNER_ADMIN', 'ADMIN', 'MEMBER'] &&
+             data.status in ['ACTIVE', 'PENDING_APPROVAL', 'REJECTED', 'DEACTIVATED'] &&
+             (!('inviteCode' in data) || (data.inviteCode is string && data.inviteCode.size() <= 40)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidJoinRequest(data) {
+      return data.keys().hasAll(['authUid', 'fullName', 'username', 'phoneNumber', 'inviteCode', 'targetMemberId', 'status', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['authUid', 'fullName', 'username', 'phoneNumber', 'inviteCode', 'targetMemberId', 'status', 'createdAt', 'updatedAt']) &&
+             data.authUid is string && data.authUid.size() >= 1 && data.authUid.size() <= 128 &&
+             data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 80 &&
+             data.username is string && data.username.size() >= 2 && data.username.size() <= 30 &&
+             data.phoneNumber is string && data.phoneNumber.size() <= 25 &&
+             data.inviteCode is string && data.inviteCode.size() <= 40 &&
+             data.targetMemberId is string && data.targetMemberId.size() <= 128 &&
+             data.status in ['PENDING_APPROVAL', 'APPROVED', 'REJECTED'] &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidInvite(data) {
+      return data.keys().hasAll(['memberId', 'username', 'fullName', 'role', 'used', 'adminUid', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['memberId', 'username', 'fullName', 'role', 'used', 'adminUid', 'initialPassSalt', 'initialPassHash', 'createdAt', 'updatedAt']) &&
+             data.memberId is string && data.memberId.size() >= 1 && data.memberId.size() <= 128 &&
+             data.username is string && data.username.size() >= 2 && data.username.size() <= 30 &&
+             data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 80 &&
+             data.role in ['MEMBER'] &&
+             data.used is bool &&
+             data.adminUid is string && data.adminUid.size() >= 1 && data.adminUid.size() <= 128 &&
+             (!('initialPassSalt' in data) || (data.initialPassSalt is string && data.initialPassSalt.size() <= 64)) &&
+             (!('initialPassHash' in data) || (data.initialPassHash is string && data.initialPassHash.size() <= 128)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidMemberAuthHash(data) {
+      return data.keys().hasAll(['authUid', 'passSalt', 'passHash', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['authUid', 'passSalt', 'passHash', 'createdAt', 'updatedAt']) &&
+             data.authUid is string && data.authUid.size() >= 1 && data.authUid.size() <= 128 &&
+             data.passSalt is string && data.passSalt.size() >= 16 && data.passSalt.size() <= 64 &&
+             data.passHash is string && data.passHash.size() == 64 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidMember(data) {
+      return data.keys().hasAll(['fullName', 'username', 'phoneNumber', 'role', 'status', 'authUid', 'avatarEmoji', 'joinedDateLabel', 'inviteCode', 'memberUids', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['fullName', 'username', 'phoneNumber', 'role', 'status', 'authUid', 'avatarEmoji', 'avatarPhotoBase64', 'joinedDateLabel', 'inviteCode', 'memberUids', 'createdAt', 'updatedAt']) &&
+             data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 80 &&
+             data.username is string && data.username.size() >= 2 && data.username.size() <= 30 &&
+             data.phoneNumber is string && data.phoneNumber.size() <= 25 &&
+             data.role in ['OWNER_ADMIN', 'ADMIN', 'MEMBER'] &&
+             data.status in ['ACTIVE', 'PENDING_APPROVAL', 'REJECTED', 'DEACTIVATED'] &&
+             data.authUid is string && data.authUid.size() <= 128 &&
+             data.avatarEmoji is string && data.avatarEmoji.size() <= 16 &&
+             (!('avatarPhotoBase64' in data) || (data.avatarPhotoBase64 is string && data.avatarPhotoBase64.size() <= 180000)) &&
+             data.joinedDateLabel is string && data.joinedDateLabel.size() <= 40 &&
+             data.inviteCode is string && data.inviteCode.size() <= 40 &&
+             isBoundedUidList(data.memberUids) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidCycle(data) {
+      return data.keys().hasAll(['cycleNumber', 'title', 'status', 'roundCount', 'readinessMemberIds', 'notes', 'memberUids', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['cycleNumber', 'title', 'status', 'roundCount', 'readinessMemberIds', 'notes', 'memberUids', 'createdAt', 'updatedAt']) &&
+             data.cycleNumber is int && data.cycleNumber >= 1 && data.cycleNumber <= 1000 &&
+             data.title is string && data.title.size() >= 2 && data.title.size() <= 80 &&
+             data.status in ['ACTIVE', 'PAUSED', 'WAITING_FOR_FUNDS', 'ARCHIVED'] &&
+             data.roundCount is int && data.roundCount >= 1 && data.roundCount <= 50 &&
+             isBoundedUidList(data.readinessMemberIds) &&
+             data.notes is string && data.notes.size() <= 300 &&
+             isBoundedUidList(data.memberUids) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidRound(data) {
+      return data.keys().hasAll(['cycleId', 'roundNumber', 'roundName', 'roundType', 'recipientMemberId', 'recipientAuthUid', 'recipientName', 'targetAmount', 'perMemberTarget', 'amountCollected', 'status', 'historicalBaseline', 'startDateLabel', 'completionDateLabel', 'notes', 'memberUids', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['cycleId', 'roundNumber', 'roundName', 'roundType', 'recipientMemberId', 'recipientAuthUid', 'recipientName', 'targetAmount', 'perMemberTarget', 'amountCollected', 'status', 'historicalBaseline', 'startDateLabel', 'completionDateLabel', 'notes', 'memberUids', 'createdAt', 'updatedAt']) &&
+             data.cycleId is string && data.cycleId.size() <= 128 &&
+             data.roundNumber is int && data.roundNumber >= 1 && data.roundNumber <= 100 &&
+             data.roundName is string && data.roundName.size() >= 2 && data.roundName.size() <= 100 &&
+             data.roundType in ['MEMBER_PAYOUT', 'DEVELOPMENT_FUND'] &&
+             data.recipientMemberId is string && data.recipientMemberId.size() <= 128 &&
+             data.recipientAuthUid is string && data.recipientAuthUid.size() <= 128 &&
+             data.recipientName is string && data.recipientName.size() >= 2 && data.recipientName.size() <= 80 &&
+             data.targetAmount is int && data.targetAmount >= 0 && data.targetAmount <= 1000000000 &&
+             data.perMemberTarget is int && data.perMemberTarget >= 0 && data.perMemberTarget <= 1000000000 &&
+             data.amountCollected is int && data.amountCollected >= 0 && data.amountCollected <= 1000000000 &&
+             data.status in ['UPCOMING', 'ACTIVE', 'WAITING_FOR_CONTRIBUTIONS', 'PENDING_VERIFICATION', 'COMPLETED', 'ARCHIVED'] &&
+             data.historicalBaseline is bool &&
+             data.startDateLabel is string && data.startDateLabel.size() <= 40 &&
+             data.completionDateLabel is string && data.completionDateLabel.size() <= 40 &&
+             data.notes is string && data.notes.size() <= 400 &&
+             isBoundedUidList(data.memberUids) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidContribution(data) {
+      return (data.keys().size() == 33 || (data.keys().size() == 34 && 'evidenceBase64' in data)) &&
+             data.cycleId is string && data.cycleId.size() <= 128 &&
+             data.roundId is string && data.roundId.size() <= 128 &&
+             data.roundName is string && data.roundName.size() <= 100 &&
+             data.contributorMemberId is string && data.contributorMemberId.size() <= 128 &&
+             data.contributorUid is string && data.contributorUid.size() <= 128 &&
+             data.contributorName is string && data.contributorName.size() <= 80 &&
+             data.recipientMemberId is string && data.recipientMemberId.size() <= 128 &&
+             data.recipientUid is string && data.recipientUid.size() <= 128 &&
+             data.recipientName is string && data.recipientName.size() <= 80 &&
+             data.amount is int && data.amount > 0 && data.amount <= 1000000000 &&
+             data.paymentMethod is string && data.paymentMethod.size() <= 40 &&
+             data.referenceNote is string && data.referenceNote.size() <= 300 &&
+             (!('evidenceBase64' in data) || (data.evidenceBase64 is string && data.evidenceBase64.size() <= 180000)) &&
+             data.status in ['PENDING_SIGNATURE', 'SIGNED_BY_CONTRIBUTOR', 'ADMIN_VERIFIED', 'RECIPIENT_CONFIRMED', 'COMPLETED', 'REJECTED', 'DISPUTED'] &&
+             data.historicalBaseline is bool &&
+             data.contributorSigned is bool &&
+             data.adminVerified is bool &&
+             data.recipientConfirmed is bool &&
+             data.contributorSignStatement is string && data.contributorSignStatement.size() <= 200 &&
+             data.contributorSignatureHash is string && data.contributorSignatureHash.size() <= 128 &&
+             data.contributorSignatureStrokes is string && data.contributorSignatureStrokes.size() <= 14000 &&
+             data.contributorSignedAtLabel is string && data.contributorSignedAtLabel.size() <= 40 &&
+             data.adminVerifierUid is string && data.adminVerifierUid.size() <= 128 &&
+             data.adminVerifierName is string && data.adminVerifierName.size() <= 80 &&
+             data.adminVerifiedAtLabel is string && data.adminVerifiedAtLabel.size() <= 40 &&
+             data.rejectionReason is string && data.rejectionReason.size() <= 300 &&
+             data.recipientConfirmerUid is string && data.recipientConfirmerUid.size() <= 128 &&
+             data.recipientConfirmStatement is string && data.recipientConfirmStatement.size() <= 200 &&
+             data.recipientConfirmedAtLabel is string && data.recipientConfirmedAtLabel.size() <= 40 &&
+             data.receiptCode is string && data.receiptCode.size() <= 64 &&
+             data.createdByUid is string && data.createdByUid.size() <= 128 &&
+             isBoundedUidList(data.memberUids) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidDevFundExpense(data) {
+      return data.keys().hasAll(['cycleId', 'amount', 'description', 'reason', 'status', 'approvedByUids', 'requestedByUid', 'requestedByName', 'memberUids', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['cycleId', 'amount', 'description', 'reason', 'evidenceBase64', 'status', 'approvedByUids', 'requestedByUid', 'requestedByName', 'memberUids', 'createdAt', 'updatedAt']) &&
+             data.cycleId is string && data.cycleId.size() <= 128 &&
+             data.amount is int && data.amount > 0 && data.amount <= 1000000000 &&
+             data.description is string && data.description.size() >= 3 && data.description.size() <= 200 &&
+             data.reason is string && data.reason.size() >= 3 && data.reason.size() <= 300 &&
+             (!('evidenceBase64' in data) || (data.evidenceBase64 is string && data.evidenceBase64.size() <= 180000)) &&
+             data.status in ['PENDING_APPROVAL', 'APPROVED', 'REJECTED'] &&
+             isBoundedUidList(data.approvedByUids) &&
+             data.requestedByUid is string && data.requestedByUid.size() <= 128 &&
+             data.requestedByName is string && data.requestedByName.size() <= 80 &&
+             isBoundedUidList(data.memberUids) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidRulesDoc(data) {
+      return data.keys().hasAll(['versionNumber', 'title', 'rulesEn', 'rulesSw', 'acceptedMemberUids', 'acceptanceRecords', 'updatedByName', 'memberUids', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['versionNumber', 'title', 'rulesEn', 'rulesSw', 'acceptedMemberUids', 'acceptanceRecords', 'updatedByName', 'memberUids', 'createdAt', 'updatedAt']) &&
+             data.versionNumber is int && data.versionNumber >= 1 && data.versionNumber <= 1000 &&
+             data.title is string && data.title.size() >= 2 && data.title.size() <= 100 &&
+             data.rulesEn is list && data.rulesEn.size() <= 30 && (data.rulesEn.size() == 0 || data.rulesEn[0] is string) &&
+             data.rulesSw is list && data.rulesSw.size() <= 30 && (data.rulesSw.size() == 0 || data.rulesSw[0] is string) &&
+             isBoundedUidList(data.acceptedMemberUids) &&
+             data.acceptanceRecords is list && data.acceptanceRecords.size() <= 25 && (data.acceptanceRecords.size() == 0 || data.acceptanceRecords[0] is string) &&
+             data.updatedByName is string && data.updatedByName.size() <= 80 &&
+             isBoundedUidList(data.memberUids) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidVote(data) {
+      return data.keys().hasAll(['title', 'description', 'category', 'status', 'yesUids', 'noUids', 'abstainUids', 'createdByUid', 'createdByName', 'memberUids', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['title', 'description', 'category', 'status', 'yesUids', 'noUids', 'abstainUids', 'createdByUid', 'createdByName', 'memberUids', 'createdAt', 'updatedAt']) &&
+             data.title is string && data.title.size() >= 3 && data.title.size() <= 120 &&
+             data.description is string && data.description.size() >= 3 && data.description.size() <= 400 &&
+             data.category in ['RULES', 'DEV_FUND', 'NEW_CYCLE', 'GENERAL'] &&
+             data.status in ['OPEN', 'PASSED', 'REJECTED', 'CLOSED'] &&
+             isBoundedUidList(data.yesUids) &&
+             isBoundedUidList(data.noUids) &&
+             isBoundedUidList(data.abstainUids) &&
+             data.createdByUid is string && data.createdByUid.size() <= 128 &&
+             data.createdByName is string && data.createdByName.size() <= 80 &&
+             isBoundedUidList(data.memberUids) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAnnouncement(data) {
+      return data.keys().hasAll(['title', 'body', 'authorUid', 'authorName', 'memberUids', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['title', 'body', 'authorUid', 'authorName', 'memberUids', 'createdAt', 'updatedAt']) &&
+             data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
+             data.body is string && data.body.size() >= 2 && data.body.size() <= 1000 &&
+             data.authorUid is string && data.authorUid.size() <= 128 &&
+             data.authorName is string && data.authorName.size() <= 80 &&
+             isBoundedUidList(data.memberUids) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll(['title', 'message', 'type', 'actorUid', 'readByUids', 'memberUids', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['title', 'message', 'type', 'actorUid', 'readByUids', 'memberUids', 'createdAt', 'updatedAt']) &&
+             data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
+             data.message is string && data.message.size() >= 2 && data.message.size() <= 400 &&
+             data.type is string && data.type.size() <= 60 &&
+             data.actorUid is string && data.actorUid.size() <= 128 &&
+             isBoundedUidList(data.readByUids) &&
+             isBoundedUidList(data.memberUids) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidChatMessage(data) {
+      return data.keys().hasAll(['senderUid', 'senderName', 'text', 'memberUids', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['senderUid', 'senderName', 'text', 'memberUids', 'createdAt', 'updatedAt']) &&
+             data.senderUid is string && data.senderUid.size() <= 128 &&
+             data.senderName is string && data.senderName.size() <= 80 &&
+             data.text is string && data.text.size() >= 1 && data.text.size() <= 1000 &&
+             isBoundedUidList(data.memberUids) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['actorUid', 'actorName', 'action', 'entityType', 'entityId', 'previousValue', 'newValue', 'reason', 'memberUids', 'createdAt']) &&
+             data.keys().hasOnly(['actorUid', 'actorName', 'action', 'entityType', 'entityId', 'previousValue', 'newValue', 'reason', 'memberUids', 'createdAt']) &&
+             data.actorUid is string && data.actorUid.size() <= 128 &&
+             data.actorName is string && data.actorName.size() <= 80 &&
+             data.action is string && data.action.size() <= 80 &&
+             data.entityType is string && data.entityType.size() <= 60 &&
+             data.entityId is string && data.entityId.size() <= 128 &&
+             data.previousValue is string && data.previousValue.size() <= 400 &&
+             data.newValue is string && data.newValue.size() <= 400 &&
+             data.reason is string && data.reason.size() <= 300 &&
+             isBoundedUidList(data.memberUids) &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidCorrection(data) {
+      return data.keys().hasAll(['originalContributionId', 'reason', 'previousAmount', 'correctedAmount', 'createdByUid', 'createdByName', 'memberUids', 'createdAt']) &&
+             data.keys().hasOnly(['originalContributionId', 'reason', 'previousAmount', 'correctedAmount', 'createdByUid', 'createdByName', 'memberUids', 'createdAt']) &&
+             data.originalContributionId is string && data.originalContributionId.size() <= 128 &&
+             data.reason is string && data.reason.size() >= 3 && data.reason.size() <= 300 &&
+             data.previousAmount is int && data.previousAmount >= 0 && data.previousAmount <= 1000000000 &&
+             data.correctedAmount is int && data.correctedAmount > 0 && data.correctedAmount <= 1000000000 &&
+             data.createdByUid is string && data.createdByUid.size() <= 128 &&
+             data.createdByName is string && data.createdByName.size() <= 80 &&
+             isBoundedUidList(data.memberUids) &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    // 1. Group Meta
+    match /group_meta/{groupId} {
+      allow get: if isSignedIn() && isValidId(groupId) && (
+        (resource != null && (existing().adminUid == request.auth.uid || request.auth.uid in existing().memberUids)) ||
+        (groupId == 'circle_fund' && resource == null && isVerifiedOfficialAdminIdentity()) ||
+        isAuthorizedAdmin()
+      );
+      allow list: if isSignedIn() && (request.auth.uid in existing().memberUids || existing().adminUid == request.auth.uid || isAuthorizedAdmin());
+      allow create: if isSignedIn() && isValidId(groupId) && isValidGroupMeta(incoming()) && incoming().adminUid == request.auth.uid && (
+        (groupId == 'circle_fund' && isVerifiedOfficialAdminIdentity()) || isAdmin()
+      );
+      allow update: if isSignedIn() && isValidId(groupId) && isValidGroupMeta(incoming()) && isAuthorizedAdmin() && incoming().createdAt == existing().createdAt;
+      allow delete: if false;
+    }
+
+    // 2. Member Links (UID -> Member & Role)
+    match /member_links/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && (request.auth.uid == uid || isAuthorizedAdmin());
+      allow list: if isSignedIn() && (isAuthorizedAdmin() || existing().authUid == request.auth.uid);
+      allow create: if isSignedIn() && isValidId(uid) && isValidMemberLink(incoming()) && incoming().authUid == uid &&
+                       (isAdmin() || (request.auth.uid == uid && incoming().role == 'MEMBER' && incoming().status == 'PENDING_APPROVAL'));
+      allow update: if isSignedIn() && isValidId(uid) && isValidMemberLink(incoming()) && isAuthorizedAdmin() &&
+                       incoming().authUid == existing().authUid && incoming().createdAt == existing().createdAt;
+      allow delete: if false;
+    }
+
+    // 3. Join Requests
+    match /join_requests/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && (request.auth.uid == uid || isAuthorizedAdmin());
+      allow list: if isSignedIn() && (isAuthorizedAdmin() || existing().authUid == request.auth.uid);
+      allow create: if isSignedIn() && isValidId(uid) && isValidJoinRequest(incoming()) &&
+                       request.auth.uid == uid && incoming().authUid == uid && incoming().status == 'PENDING_APPROVAL';
+      allow update: if isSignedIn() && isValidId(uid) && isValidJoinRequest(incoming()) && isAuthorizedAdmin() &&
+                       incoming().authUid == existing().authUid && incoming().createdAt == existing().createdAt;
+      allow delete: if false;
+    }
+
+    // 4. Invites
+    match /invites/{inviteCode} {
+      allow get: if isSignedIn() && isValidId(inviteCode);
+      allow list: if isSignedIn() && (isAuthorizedAdmin() || existing().adminUid == request.auth.uid);
+      allow create: if isSignedIn() && isValidId(inviteCode) && isValidInvite(incoming()) && isAdmin() && incoming().adminUid == request.auth.uid;
+      allow update: if isSignedIn() && isValidId(inviteCode) && isValidInvite(incoming()) && isAuthorizedAdmin() && incoming().createdAt == existing().createdAt;
+      allow delete: if false;
+    }
+
+    // 5. Members Directory
+    match /members/{memberId} {
+      allow get: if isSignedIn() && isValidId(memberId) && (
+        (resource != null && (request.auth.uid in existing().memberUids || existing().authUid == request.auth.uid)) ||
+        isAuthorizedAdmin()
+      );
+      allow list: if isSignedIn() && (request.auth.uid in existing().memberUids || existing().authUid == request.auth.uid || isAuthorizedAdmin());
+      allow create: if isSignedIn() && isValidId(memberId) && isValidMember(incoming()) && isAdmin();
+      allow update: if isSignedIn() && isValidId(memberId) && isValidMember(incoming()) && incoming().createdAt == existing().createdAt && (
+        isAuthorizedAdmin() ||
+        (
+          existing().authUid == request.auth.uid &&
+          incoming().role == existing().role &&
+          incoming().status == existing().status &&
+          incoming().authUid == existing().authUid &&
+          incoming().memberUids == existing().memberUids &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['phoneNumber', 'avatarEmoji', 'avatarPhotoBase64', 'updatedAt'])
+        )
+      );
+      allow delete: if false;
+    }
+
+    // 6. Cycles
+    match /cycles/{cycleId} {
+      allow get: if isSignedIn() && isValidId(cycleId) && ((resource != null && request.auth.uid in existing().memberUids) || isAuthorizedAdmin());
+      allow list: if isSignedIn() && (request.auth.uid in existing().memberUids || isAuthorizedAdmin());
+      allow create: if isSignedIn() && isValidId(cycleId) && isValidCycle(incoming()) && isAdmin();
+      allow update: if isSignedIn() && isValidId(cycleId) && isValidCycle(incoming()) && incoming().createdAt == existing().createdAt && (
+        isAuthorizedAdmin() ||
+        (
+          request.auth.uid in existing().memberUids &&
+          existing().status != 'ARCHIVED' &&
+          incoming().status == existing().status &&
+          incoming().cycleNumber == existing().cycleNumber &&
+          incoming().title == existing().title &&
+          incoming().roundCount == existing().roundCount &&
+          incoming().notes == existing().notes &&
+          incoming().memberUids == existing().memberUids &&
+          incoming().readinessMemberIds.size() <= existing().readinessMemberIds.size() + 1 &&
+          existing().readinessMemberIds.size() <= incoming().readinessMemberIds.size() + 1 &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['readinessMemberIds', 'updatedAt'])
+        )
+      );
+      allow delete: if false;
+    }
+
+    // 7. Rounds
+    match /rounds/{roundId} {
+      allow get: if isSignedIn() && isValidId(roundId) && ((resource != null && request.auth.uid in existing().memberUids) || isAuthorizedAdmin());
+      allow list: if isSignedIn() && (request.auth.uid in existing().memberUids || isAuthorizedAdmin());
+      allow create: if isSignedIn() && isValidId(roundId) && isValidRound(incoming()) && isAdmin();
+      allow update: if isSignedIn() && isValidId(roundId) && isValidRound(incoming()) && incoming().createdAt == existing().createdAt && (
+        isAuthorizedAdmin() ||
+        (
+          request.auth.uid in existing().memberUids &&
+          existing().recipientAuthUid == request.auth.uid &&
+          existing().roundType == 'MEMBER_PAYOUT' &&
+          existing().status != 'ARCHIVED' &&
+          incoming().amountCollected >= existing().amountCollected &&
+          incoming().amountCollected <= existing().targetAmount + 10000000 &&
+          incoming().status in [existing().status, 'COMPLETED'] &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['amountCollected', 'status', 'completionDateLabel', 'updatedAt'])
+        )
+      );
+      allow delete: if false;
+    }
+
+    // 8. Contributions (5-step workflow + immutable completed ledger)
+    function isValidContributorSign(inc, ex, changed) {
+      return ex.status == 'PENDING_SIGNATURE' &&
+             inc.status == 'SIGNED_BY_CONTRIBUTOR' &&
+             ex.contributorUid == request.auth.uid &&
+             inc.contributorUid == ex.contributorUid &&
+             inc.contributorSigned == true &&
+             inc.adminVerified == false &&
+             inc.recipientConfirmed == false &&
+             inc.contributorSignStatement is string && inc.contributorSignStatement.size() <= 200 &&
+             inc.contributorSignatureHash is string && inc.contributorSignatureHash.size() <= 128 &&
+             inc.contributorSignatureStrokes is string && inc.contributorSignatureStrokes.size() <= 14000 &&
+             inc.contributorSignedAtLabel is string && inc.contributorSignedAtLabel.size() <= 40 &&
+             (!('evidenceBase64' in inc) || (inc.evidenceBase64 is string && inc.evidenceBase64.size() <= 180000)) &&
+             changed.hasOnly(['status', 'contributorSigned', 'contributorSignStatement', 'contributorSignatureHash', 'contributorSignatureStrokes', 'contributorSignedAtLabel', 'evidenceBase64', 'updatedAt']);
+    }
+
+    function isValidRecipientConfirm(inc, ex, changed) {
+      return ex.status == 'ADMIN_VERIFIED' &&
+             ex.recipientMemberId != 'group_dev_fund' &&
+             inc.status == 'COMPLETED' &&
+             ex.recipientUid == request.auth.uid &&
+             inc.contributorUid == ex.contributorUid &&
+             inc.recipientConfirmed == true &&
+             inc.recipientConfirmerUid == request.auth.uid &&
+             inc.contributorSigned == true &&
+             inc.adminVerified == true &&
+             inc.recipientConfirmStatement is string && inc.recipientConfirmStatement.size() <= 200 &&
+             inc.recipientConfirmedAtLabel is string && inc.recipientConfirmedAtLabel.size() <= 40 &&
+             changed.hasOnly(['status', 'recipientConfirmed', 'recipientConfirmerUid', 'recipientConfirmStatement', 'recipientConfirmedAtLabel', 'updatedAt']);
+    }
+
+    function isValidMemberDispute(inc, ex, changed) {
+      return !(ex.status in ['COMPLETED', 'REJECTED']) &&
+             inc.status == 'DISPUTED' &&
+             inc.contributorUid == ex.contributorUid &&
+             request.auth.uid in ex.memberUids &&
+             inc.rejectionReason is string &&
+             inc.rejectionReason.size() >= 3 &&
+             inc.rejectionReason.size() <= 300 &&
+             changed.hasOnly(['status', 'rejectionReason', 'updatedAt']);
+    }
+
+    function isValidAdminContribUpdate(inc, ex, changed) {
+      return isAuthorizedAdmin() && (
+        (
+          (ex.status == 'SIGNED_BY_CONTRIBUTOR' || ex.status == 'DISPUTED') &&
+          ((inc.status == 'ADMIN_VERIFIED' && inc.adminVerified == true && inc.adminVerifierUid == request.auth.uid) ||
+           (inc.status == 'REJECTED' && inc.adminVerified == false && inc.rejectionReason is string && inc.rejectionReason.size() >= 3 && inc.rejectionReason.size() <= 300)) &&
+          inc.contributorUid == ex.contributorUid &&
+          inc.contributorSigned == ex.contributorSigned &&
+          inc.recipientConfirmed == false &&
+          inc.adminVerifierName is string && inc.adminVerifierName.size() <= 80 &&
+          inc.adminVerifiedAtLabel is string && inc.adminVerifiedAtLabel.size() <= 40 &&
+          changed.hasOnly(['status', 'adminVerified', 'adminVerifierUid', 'adminVerifierName', 'adminVerifiedAtLabel', 'rejectionReason', 'updatedAt'])
+        ) ||
+        (
+          ex.status == 'ADMIN_VERIFIED' &&
+          ex.recipientMemberId == 'group_dev_fund' &&
+          inc.status == 'COMPLETED' &&
+          inc.contributorUid == ex.contributorUid &&
+          inc.recipientConfirmed == true &&
+          inc.recipientConfirmerUid == request.auth.uid &&
+          inc.contributorSigned == true &&
+          inc.adminVerified == true &&
+          inc.recipientConfirmStatement is string && inc.recipientConfirmStatement.size() <= 200 &&
+          inc.recipientConfirmedAtLabel is string && inc.recipientConfirmedAtLabel.size() <= 40 &&
+          changed.hasOnly(['status', 'recipientConfirmed', 'recipientConfirmerUid', 'recipientConfirmStatement', 'recipientConfirmedAtLabel', 'updatedAt'])
+        ) ||
+        (
+          inc.status == ex.status &&
+          isBoundedUidList(inc.memberUids) &&
+          (
+            (ex.status == 'COMPLETED' &&
+             inc.contributorUid == ex.contributorUid &&
+             changed.hasOnly(['memberUids'])) ||
+            (ex.status != 'COMPLETED' &&
+             (inc.contributorUid == ex.contributorUid || ex.contributorUid == '') &&
+             (inc.recipientUid == ex.recipientUid || ex.recipientUid == '') &&
+             inc.contributorUid is string && inc.contributorUid.size() <= 128 &&
+             inc.recipientUid is string && inc.recipientUid.size() <= 128 &&
+             changed.hasOnly(['memberUids', 'contributorUid', 'recipientUid', 'updatedAt']))
+          )
+        )
+      );
+    }
+
+    function allowContribUpdate() {
+      let inc = request.resource.data;
+      let ex = resource.data;
+      let changed = inc.diff(ex).affectedKeys();
+      return inc.createdAt == ex.createdAt &&
+             inc.createdByUid == ex.createdByUid &&
+             inc.contributorMemberId == ex.contributorMemberId &&
+             inc.recipientMemberId == ex.recipientMemberId &&
+             inc.amount == ex.amount &&
+             isValidTimestamp(inc.updatedAt) && (
+               isValidContributorSign(inc, ex, changed) ||
+               isValidRecipientConfirm(inc, ex, changed) ||
+               isValidMemberDispute(inc, ex, changed) ||
+               isValidAdminContribUpdate(inc, ex, changed)
+             );
+    }
+
+    match /contributions/{contributionId} {
+      allow get: if isSignedIn() && isValidId(contributionId) && ((resource != null && request.auth.uid in existing().memberUids) || isAuthorizedAdmin());
+      allow list: if isSignedIn() && (request.auth.uid in existing().memberUids || isAuthorizedAdmin());
+      allow create: if isSignedIn() && isValidId(contributionId) && isValidContribution(incoming()) &&
+                       incoming().createdByUid == request.auth.uid && (
+                         (
+                           request.auth.uid in incoming().memberUids &&
+                           incoming().contributorUid == request.auth.uid &&
+                           incoming().status == 'PENDING_SIGNATURE' &&
+                           incoming().adminVerified == false &&
+                           incoming().recipientConfirmed == false
+                         ) || isAdmin()
+                       );
+      allow update: if isSignedIn() && isValidId(contributionId) && allowContribUpdate();
+      allow delete: if false;
+    }
+
+    // 9. Development Fund Expenses
+    match /dev_fund_expenses/{expenseId} {
+      allow get: if isSignedIn() && isValidId(expenseId) && ((resource != null && request.auth.uid in existing().memberUids) || isAuthorizedAdmin());
+      allow list: if isSignedIn() && (request.auth.uid in existing().memberUids || isAuthorizedAdmin());
+      allow create: if isSignedIn() && isValidId(expenseId) && isValidDevFundExpense(incoming()) && isAdmin() && incoming().requestedByUid == request.auth.uid;
+      allow update: if isSignedIn() && isValidId(expenseId) && isValidDevFundExpense(incoming()) && incoming().createdAt == existing().createdAt && (
+        isAuthorizedAdmin() ||
+        (
+          request.auth.uid in existing().memberUids &&
+          existing().status == 'PENDING_APPROVAL' &&
+          !(request.auth.uid in existing().approvedByUids) &&
+          incoming().amount == existing().amount &&
+          incoming().description == existing().description &&
+          incoming().reason == existing().reason &&
+          incoming().requestedByUid == existing().requestedByUid &&
+          incoming().requestedByName == existing().requestedByName &&
+          incoming().memberUids == existing().memberUids &&
+          incoming().approvedByUids.hasAll(existing().approvedByUids) &&
+          request.auth.uid in incoming().approvedByUids &&
+          incoming().approvedByUids.size() == existing().approvedByUids.size() + 1 &&
+          (
+            incoming().status == 'PENDING_APPROVAL' ||
+            (incoming().status == 'APPROVED' && incoming().approvedByUids.size() * 2 > existing().memberUids.size())
+          ) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['approvedByUids', 'status', 'updatedAt'])
+        )
+      );
+      allow delete: if false;
+    }
+
+    // 10. Group Rules & Constitution
+    match /rules_docs/{ruleDocId} {
+      allow get: if isSignedIn() && isValidId(ruleDocId) && ((resource != null && request.auth.uid in existing().memberUids) || isAuthorizedAdmin());
+      allow list: if isSignedIn() && (request.auth.uid in existing().memberUids || isAuthorizedAdmin());
+      allow create: if isSignedIn() && isValidId(ruleDocId) && isValidRulesDoc(incoming()) && isAdmin();
+      allow update: if isSignedIn() && isValidId(ruleDocId) && isValidRulesDoc(incoming()) && incoming().createdAt == existing().createdAt && (
+        isAuthorizedAdmin() ||
+        (
+          request.auth.uid in existing().memberUids &&
+          !(request.auth.uid in existing().acceptedMemberUids) &&
+          incoming().versionNumber == existing().versionNumber &&
+          incoming().title == existing().title &&
+          incoming().rulesEn == existing().rulesEn &&
+          incoming().rulesSw == existing().rulesSw &&
+          incoming().updatedByName == existing().updatedByName &&
+          incoming().memberUids == existing().memberUids &&
+          incoming().acceptedMemberUids.hasAll(existing().acceptedMemberUids) &&
+          request.auth.uid in incoming().acceptedMemberUids &&
+          incoming().acceptedMemberUids.size() == existing().acceptedMemberUids.size() + 1 &&
+          incoming().acceptanceRecords.hasAll(existing().acceptanceRecords) &&
+          incoming().acceptanceRecords.size() == existing().acceptanceRecords.size() + 1 &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['acceptedMemberUids', 'acceptanceRecords', 'updatedAt'])
+        )
+      );
+      allow delete: if false;
+    }
+
+    // 11. Group Voting
+    match /votes/{voteId} {
+      allow get: if isSignedIn() && isValidId(voteId) && ((resource != null && request.auth.uid in existing().memberUids) || isAuthorizedAdmin());
+      allow list: if isSignedIn() && (request.auth.uid in existing().memberUids || isAuthorizedAdmin());
+      allow create: if isSignedIn() && isValidId(voteId) && isValidVote(incoming()) && isAdmin() && incoming().createdByUid == request.auth.uid;
+      allow update: if isSignedIn() && isValidId(voteId) && isValidVote(incoming()) && incoming().createdAt == existing().createdAt && (
+        isAuthorizedAdmin() ||
+        (
+          request.auth.uid in existing().memberUids &&
+          existing().status == 'OPEN' &&
+          incoming().status == existing().status &&
+          incoming().title == existing().title &&
+          incoming().description == existing().description &&
+          incoming().category == existing().category &&
+          incoming().createdByUid == existing().createdByUid &&
+          incoming().createdByName == existing().createdByName &&
+          incoming().memberUids == existing().memberUids &&
+          incoming().yesUids.removeAll([request.auth.uid]) == existing().yesUids.removeAll([request.auth.uid]) &&
+          incoming().noUids.removeAll([request.auth.uid]) == existing().noUids.removeAll([request.auth.uid]) &&
+          incoming().abstainUids.removeAll([request.auth.uid]) == existing().abstainUids.removeAll([request.auth.uid]) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['yesUids', 'noUids', 'abstainUids', 'updatedAt'])
+        )
+      );
+      allow delete: if false;
+    }
+
+    // 12. Announcements
+    match /announcements/{announcementId} {
+      allow get: if isSignedIn() && isValidId(announcementId) && ((resource != null && request.auth.uid in existing().memberUids) || isAuthorizedAdmin());
+      allow list: if isSignedIn() && (request.auth.uid in existing().memberUids || isAuthorizedAdmin());
+      allow create: if isSignedIn() && isValidId(announcementId) && isValidAnnouncement(incoming()) && isAdmin() && incoming().authorUid == request.auth.uid;
+      allow update: if isSignedIn() && isValidId(announcementId) && isValidAnnouncement(incoming()) && isAuthorizedAdmin() && incoming().createdAt == existing().createdAt;
+      allow delete: if false;
+    }
+
+    // 13. Notifications
+    match /notifications/{notificationId} {
+      allow get: if isSignedIn() && isValidId(notificationId) && ((resource != null && request.auth.uid in existing().memberUids) || isAuthorizedAdmin());
+      allow list: if isSignedIn() && (request.auth.uid in existing().memberUids || isAuthorizedAdmin());
+      allow create: if isSignedIn() && isValidId(notificationId) && isValidNotification(incoming()) &&
+                       incoming().actorUid == request.auth.uid && (isAdmin() || request.auth.uid in incoming().memberUids);
+      allow update: if isSignedIn() && isValidId(notificationId) && isValidNotification(incoming()) && incoming().createdAt == existing().createdAt && (
+        isAuthorizedAdmin() ||
+        (
+          request.auth.uid in existing().memberUids &&
+          !(request.auth.uid in existing().readByUids) &&
+          incoming().title == existing().title &&
+          incoming().message == existing().message &&
+          incoming().type == existing().type &&
+          incoming().actorUid == existing().actorUid &&
+          incoming().memberUids == existing().memberUids &&
+          incoming().readByUids.hasAll(existing().readByUids) &&
+          request.auth.uid in incoming().readByUids &&
+          incoming().readByUids.size() == existing().readByUids.size() + 1 &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['readByUids', 'updatedAt'])
+        )
+      );
+      allow delete: if false;
+    }
+
+    // 14. Group Chat Messages
+    match /chat_messages/{messageId} {
+      allow get: if isSignedIn() && isValidId(messageId) && ((resource != null && request.auth.uid in existing().memberUids) || isAuthorizedAdmin());
+      allow list: if isSignedIn() && (request.auth.uid in existing().memberUids || isAuthorizedAdmin());
+      allow create: if isSignedIn() && isValidId(messageId) && isValidChatMessage(incoming()) &&
+                       incoming().senderUid == request.auth.uid && (isAdmin() || request.auth.uid in incoming().memberUids);
+      allow update: if isSignedIn() && isValidId(messageId) && isValidChatMessage(incoming()) && isAuthorizedAdmin() &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['memberUids']);
+      allow delete: if false;
+    }
+
+    // 15. Immutable Audit Logs
+    match /audit_logs/{logId} {
+      allow get: if isSignedIn() && isValidId(logId) && ((resource != null && request.auth.uid in existing().memberUids) || isAuthorizedAdmin());
+      allow list: if isSignedIn() && (request.auth.uid in existing().memberUids || isAuthorizedAdmin());
+      allow create: if isSignedIn() && isValidId(logId) && isValidAuditLog(incoming()) &&
+                       incoming().actorUid == request.auth.uid && (isAdmin() || request.auth.uid in incoming().memberUids);
+      allow update: if isSignedIn() && isValidId(logId) && isValidAuditLog(incoming()) && isAuthorizedAdmin() &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['memberUids']);
+      allow delete: if false;
+    }
+
+    // 16. Linked Corrections
+    match /corrections/{correctionId} {
+      allow get: if isSignedIn() && isValidId(correctionId) && ((resource != null && request.auth.uid in existing().memberUids) || isAuthorizedAdmin());
+      allow list: if isSignedIn() && (request.auth.uid in existing().memberUids || isAuthorizedAdmin());
+      allow create: if isSignedIn() && isValidId(correctionId) && isValidCorrection(incoming()) && isAdmin() && incoming().createdByUid == request.auth.uid;
+      allow update: if isSignedIn() && isValidId(correctionId) && isValidCorrection(incoming()) && isAuthorizedAdmin() &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['memberUids']);
+      allow delete: if false;
+    }
+
+    // 17. Owner-only Salted Member Auth Hashes (no plain-text passwords, no cross-user reads)
+    match /member_auth_hashes/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && request.auth.uid == uid;
+      allow list: if false;
+      allow create: if isSignedIn() && isValidId(uid) && request.auth.uid == uid &&
+                       isValidMemberAuthHash(incoming()) && incoming().authUid == uid;
+      allow update: if isSignedIn() && isValidId(uid) && request.auth.uid == uid &&
+                       isValidMemberAuthHash(incoming()) &&
+                       incoming().authUid == existing().authUid &&
+                       incoming().createdAt == existing().createdAt;
+      allow delete: if false;
+    }
+  }
+}

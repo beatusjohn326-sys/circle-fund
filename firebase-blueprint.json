@@ -1,0 +1,347 @@
+{
+  "entities": {
+    "GroupMeta": {
+      "title": "GroupMeta",
+      "description": "Root configuration and cycle status for Circle Fund.",
+      "type": "object",
+      "properties": {
+        "groupName": { "type": "string" },
+        "tagline": { "type": "string" },
+        "adminUid": { "type": "string" },
+        "activeCycleId": { "type": "string" },
+        "groupStatus": { "type": "string", "enum": ["ACTIVE", "PAUSED", "WAITING_FOR_FUNDS"] },
+        "distributionUrl": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["groupName", "tagline", "adminUid", "activeCycleId", "groupStatus", "distributionUrl", "memberUids", "createdAt", "updatedAt"]
+    },
+    "MemberLink": {
+      "title": "MemberLink",
+      "description": "Maps a Firebase Auth UID to a Circle Fund member ID, role, and account status.",
+      "type": "object",
+      "properties": {
+        "authUid": { "type": "string" },
+        "memberId": { "type": "string" },
+        "username": { "type": "string" },
+        "role": { "type": "string", "enum": ["OWNER_ADMIN", "ADMIN", "MEMBER"] },
+        "status": { "type": "string", "enum": ["ACTIVE", "PENDING_APPROVAL", "REJECTED", "DEACTIVATED"] },
+        "inviteCode": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["authUid", "memberId", "username", "role", "status", "createdAt", "updatedAt"]
+    },
+    "JoinRequest": {
+      "title": "JoinRequest",
+      "description": "Pending membership or founding-member claim request awaiting admin approval.",
+      "type": "object",
+      "properties": {
+        "authUid": { "type": "string" },
+        "fullName": { "type": "string" },
+        "username": { "type": "string" },
+        "phoneNumber": { "type": "string" },
+        "inviteCode": { "type": "string" },
+        "targetMemberId": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING_APPROVAL", "APPROVED", "REJECTED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["authUid", "fullName", "username", "phoneNumber", "inviteCode", "targetMemberId", "status", "createdAt", "updatedAt"]
+    },
+    "Invite": {
+      "title": "Invite",
+      "description": "Admin-issued invite or access reset token for a member slot.",
+      "type": "object",
+      "properties": {
+        "memberId": { "type": "string" },
+        "username": { "type": "string" },
+        "fullName": { "type": "string" },
+        "role": { "type": "string", "enum": ["MEMBER"] },
+        "used": { "type": "boolean" },
+        "adminUid": { "type": "string" },
+        "initialPassSalt": { "type": "string" },
+        "initialPassHash": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["memberId", "username", "fullName", "role", "used", "adminUid", "createdAt", "updatedAt"]
+    },
+    "Member": {
+      "title": "Member",
+      "description": "Circle Fund member directory profile.",
+      "type": "object",
+      "properties": {
+        "fullName": { "type": "string" },
+        "username": { "type": "string" },
+        "phoneNumber": { "type": "string" },
+        "role": { "type": "string", "enum": ["OWNER_ADMIN", "ADMIN", "MEMBER"] },
+        "status": { "type": "string", "enum": ["ACTIVE", "PENDING_APPROVAL", "REJECTED", "DEACTIVATED"] },
+        "authUid": { "type": "string" },
+        "avatarEmoji": { "type": "string" },
+        "avatarPhotoBase64": { "type": "string" },
+        "joinedDateLabel": { "type": "string" },
+        "inviteCode": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["fullName", "username", "phoneNumber", "role", "status", "authUid", "avatarEmoji", "joinedDateLabel", "inviteCode", "memberUids", "createdAt", "updatedAt"]
+    },
+    "Cycle": {
+      "title": "Cycle",
+      "description": "Contribution cycle containing ordered rounds and readiness tracking.",
+      "type": "object",
+      "properties": {
+        "cycleNumber": { "type": "integer" },
+        "title": { "type": "string" },
+        "status": { "type": "string", "enum": ["ACTIVE", "PAUSED", "WAITING_FOR_FUNDS", "ARCHIVED"] },
+        "roundCount": { "type": "integer" },
+        "readinessMemberIds": { "type": "array" },
+        "notes": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["cycleNumber", "title", "status", "roundCount", "readinessMemberIds", "notes", "memberUids", "createdAt", "updatedAt"]
+    },
+    "Round": {
+      "title": "Round",
+      "description": "Individual contribution round within a cycle.",
+      "type": "object",
+      "properties": {
+        "cycleId": { "type": "string" },
+        "roundNumber": { "type": "integer" },
+        "roundName": { "type": "string" },
+        "roundType": { "type": "string", "enum": ["MEMBER_PAYOUT", "DEVELOPMENT_FUND"] },
+        "recipientMemberId": { "type": "string" },
+        "recipientAuthUid": { "type": "string" },
+        "recipientName": { "type": "string" },
+        "targetAmount": { "type": "integer" },
+        "perMemberTarget": { "type": "integer" },
+        "amountCollected": { "type": "integer" },
+        "status": { "type": "string", "enum": ["UPCOMING", "ACTIVE", "WAITING_FOR_CONTRIBUTIONS", "PENDING_VERIFICATION", "COMPLETED", "ARCHIVED"] },
+        "historicalBaseline": { "type": "boolean" },
+        "startDateLabel": { "type": "string" },
+        "completionDateLabel": { "type": "string" },
+        "notes": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["cycleId", "roundNumber", "roundName", "roundType", "recipientMemberId", "recipientAuthUid", "recipientName", "targetAmount", "perMemberTarget", "amountCollected", "status", "historicalBaseline", "startDateLabel", "completionDateLabel", "notes", "memberUids", "createdAt", "updatedAt"]
+    },
+    "Contribution": {
+      "title": "Contribution",
+      "description": "Individual contribution with 5-step signature, admin verification, and recipient acknowledgment.",
+      "type": "object",
+      "properties": {
+        "cycleId": { "type": "string" },
+        "roundId": { "type": "string" },
+        "roundName": { "type": "string" },
+        "contributorMemberId": { "type": "string" },
+        "contributorUid": { "type": "string" },
+        "contributorName": { "type": "string" },
+        "recipientMemberId": { "type": "string" },
+        "recipientUid": { "type": "string" },
+        "recipientName": { "type": "string" },
+        "amount": { "type": "integer" },
+        "paymentMethod": { "type": "string" },
+        "referenceNote": { "type": "string" },
+        "evidenceBase64": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING_SIGNATURE", "SIGNED_BY_CONTRIBUTOR", "ADMIN_VERIFIED", "RECIPIENT_CONFIRMED", "COMPLETED", "REJECTED", "DISPUTED"] },
+        "historicalBaseline": { "type": "boolean" },
+        "contributorSigned": { "type": "boolean" },
+        "contributorSignStatement": { "type": "string" },
+        "contributorSignatureHash": { "type": "string" },
+        "contributorSignatureStrokes": { "type": "string" },
+        "contributorSignedAtLabel": { "type": "string" },
+        "adminVerified": { "type": "boolean" },
+        "adminVerifierUid": { "type": "string" },
+        "adminVerifierName": { "type": "string" },
+        "adminVerifiedAtLabel": { "type": "string" },
+        "rejectionReason": { "type": "string" },
+        "recipientConfirmed": { "type": "boolean" },
+        "recipientConfirmerUid": { "type": "string" },
+        "recipientConfirmStatement": { "type": "string" },
+        "recipientConfirmedAtLabel": { "type": "string" },
+        "receiptCode": { "type": "string" },
+        "createdByUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["cycleId", "roundId", "roundName", "contributorMemberId", "contributorUid", "contributorName", "recipientMemberId", "recipientUid", "recipientName", "amount", "paymentMethod", "referenceNote", "status", "historicalBaseline", "contributorSigned", "contributorSignStatement", "contributorSignatureHash", "contributorSignatureStrokes", "contributorSignedAtLabel", "adminVerified", "adminVerifierUid", "adminVerifierName", "adminVerifiedAtLabel", "rejectionReason", "recipientConfirmed", "recipientConfirmerUid", "recipientConfirmStatement", "recipientConfirmedAtLabel", "receiptCode", "createdByUid", "memberUids", "createdAt", "updatedAt"]
+    },
+    "DevFundExpense": {
+      "title": "DevFundExpense",
+      "description": "Group development fund expenditure requiring group approval.",
+      "type": "object",
+      "properties": {
+        "cycleId": { "type": "string" },
+        "amount": { "type": "integer" },
+        "description": { "type": "string" },
+        "reason": { "type": "string" },
+        "evidenceBase64": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING_APPROVAL", "APPROVED", "REJECTED"] },
+        "approvedByUids": { "type": "array" },
+        "requestedByUid": { "type": "string" },
+        "requestedByName": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["cycleId", "amount", "description", "reason", "status", "approvedByUids", "requestedByUid", "requestedByName", "memberUids", "createdAt", "updatedAt"]
+    },
+    "RulesDoc": {
+      "title": "RulesDoc",
+      "description": "Versioned Circle Fund constitution and digital member acknowledgments.",
+      "type": "object",
+      "properties": {
+        "versionNumber": { "type": "integer" },
+        "title": { "type": "string" },
+        "rulesEn": { "type": "array" },
+        "rulesSw": { "type": "array" },
+        "acceptedMemberUids": { "type": "array" },
+        "acceptanceRecords": { "type": "array" },
+        "updatedByName": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["versionNumber", "title", "rulesEn", "rulesSw", "acceptedMemberUids", "acceptanceRecords", "updatedByName", "memberUids", "createdAt", "updatedAt"]
+    },
+    "Vote": {
+      "title": "Vote",
+      "description": "Group decision voting proposal.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "category": { "type": "string", "enum": ["RULES", "DEV_FUND", "NEW_CYCLE", "GENERAL"] },
+        "status": { "type": "string", "enum": ["OPEN", "PASSED", "REJECTED", "CLOSED"] },
+        "yesUids": { "type": "array" },
+        "noUids": { "type": "array" },
+        "abstainUids": { "type": "array" },
+        "createdByUid": { "type": "string" },
+        "createdByName": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "description", "category", "status", "yesUids", "noUids", "abstainUids", "createdByUid", "createdByName", "memberUids", "createdAt", "updatedAt"]
+    },
+    "Announcement": {
+      "title": "Announcement",
+      "description": "Group announcement published by admin.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "body": { "type": "string" },
+        "authorUid": { "type": "string" },
+        "authorName": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "body", "authorUid", "authorName", "memberUids", "createdAt", "updatedAt"]
+    },
+    "NotificationItem": {
+      "title": "NotificationItem",
+      "description": "Synchronized group notification event.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "message": { "type": "string" },
+        "type": { "type": "string" },
+        "actorUid": { "type": "string" },
+        "readByUids": { "type": "array" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "message", "type", "actorUid", "readByUids", "memberUids", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Group chat discussion message.",
+      "type": "object",
+      "properties": {
+        "senderUid": { "type": "string" },
+        "senderName": { "type": "string" },
+        "text": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["senderUid", "senderName", "text", "memberUids", "createdAt", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable financial and administrative audit trail entry.",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string" },
+        "actorName": { "type": "string" },
+        "action": { "type": "string" },
+        "entityType": { "type": "string" },
+        "entityId": { "type": "string" },
+        "previousValue": { "type": "string" },
+        "newValue": { "type": "string" },
+        "reason": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorUid", "actorName", "action", "entityType", "entityId", "previousValue", "newValue", "reason", "memberUids", "createdAt"]
+    },
+    "CorrectionRecord": {
+      "title": "CorrectionRecord",
+      "description": "Linked correction adjustment referencing an original transaction.",
+      "type": "object",
+      "properties": {
+        "originalContributionId": { "type": "string" },
+        "reason": { "type": "string" },
+        "previousAmount": { "type": "integer" },
+        "correctedAmount": { "type": "integer" },
+        "createdByUid": { "type": "string" },
+        "createdByName": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["originalContributionId", "reason", "previousAmount", "correctedAmount", "createdByUid", "createdByName", "memberUids", "createdAt"]
+    },
+    "MemberAuthHash": {
+      "title": "MemberAuthHash",
+      "description": "Private owner-only salted SHA-256 individual password hash for member verification.",
+      "type": "object",
+      "properties": {
+        "authUid": { "type": "string" },
+        "passSalt": { "type": "string" },
+        "passHash": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["authUid", "passSalt", "passHash", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/group_meta/{groupId}": { "schema": { "$ref": "#/entities/GroupMeta" }, "description": "Circle Fund root workspace metadata" },
+    "/member_links/{uid}": { "schema": { "$ref": "#/entities/MemberLink" }, "description": "Auth UID to Member ID and RBAC link" },
+    "/join_requests/{uid}": { "schema": { "$ref": "#/entities/JoinRequest" }, "description": "Pending membership registration and claim requests" },
+    "/invites/{inviteCode}": { "schema": { "$ref": "#/entities/Invite" }, "description": "Admin-issued member invite tokens" },
+    "/members/{memberId}": { "schema": { "$ref": "#/entities/Member" }, "description": "Group member directory profiles" },
+    "/cycles/{cycleId}": { "schema": { "$ref": "#/entities/Cycle" }, "description": "Contribution cycles" },
+    "/rounds/{roundId}": { "schema": { "$ref": "#/entities/Round" }, "description": "Contribution rounds" },
+    "/contributions/{contributionId}": { "schema": { "$ref": "#/entities/Contribution" }, "description": "Contributions with 5-step verification" },
+    "/dev_fund_expenses/{expenseId}": { "schema": { "$ref": "#/entities/DevFundExpense" }, "description": "Development fund expenditures" },
+    "/rules_docs/{ruleDocId}": { "schema": { "$ref": "#/entities/RulesDoc" }, "description": "Versioned group rules and acceptances" },
+    "/votes/{voteId}": { "schema": { "$ref": "#/entities/Vote" }, "description": "Group decision voting" },
+    "/announcements/{announcementId}": { "schema": { "$ref": "#/entities/Announcement" }, "description": "Group announcements" },
+    "/notifications/{notificationId}": { "schema": { "$ref": "#/entities/NotificationItem" }, "description": "Real-time group notifications" },
+    "/chat_messages/{messageId}": { "schema": { "$ref": "#/entities/ChatMessage" }, "description": "Group discussion messages" },
+    "/audit_logs/{logId}": { "schema": { "$ref": "#/entities/AuditLog" }, "description": "Immutable audit log entries" },
+    "/corrections/{correctionId}": { "schema": { "$ref": "#/entities/CorrectionRecord" }, "description": "Linked transaction correction records" },
+    "/member_auth_hashes/{uid}": { "schema": { "$ref": "#/entities/MemberAuthHash" }, "description": "Owner-only salted password hash records" }
+  }
+}

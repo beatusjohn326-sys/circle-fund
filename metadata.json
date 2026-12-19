@@ -1,0 +1,6 @@
+{
+  "name": "Circle Fund",
+  "description": "Group contribution management, round tracking, digital signatures, and development fund accountability for Circle Fund.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
